@@ -1,0 +1,30 @@
+# Local builds, generated packages and machine-specific settings
+/target/
+/host/.build/
+/host/.swiftpm/
+/dist/
+/local/
+/work/
+/artifacts/
+.DS_Store
+__pycache__/
+*.pyc
+*.log
+*.jsonl
+*.dmg
+*.pkg
+*.exe
+*.p12
+*.pfx
+*.key
+*.pem
+*.jks
+*.keychain-db
+.env
+.env.*
+!.env.example
+
+# Captures, except the decoder test picture embedded in the web viewer
+*.h264
+*.h265
+!/crates/web-viewer/src/test.h264
