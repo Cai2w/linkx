@@ -18,7 +18,7 @@
 
 LinkX 让同一局域网中的电脑直接连接。你可以在 Windows 上控制 Mac，也可以从 Mac 连接 Windows。连接时无需注册账号或部署中转服务器。
 
-**0.1.0 开发预览** · 本仓库目前提供源码。Windows x64 与 macOS arm64 的编译和测试结果见 [Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml)。双端连接与真实升级仍待实机验证。安装包将在验证后发布到 [LinkX Releases](https://github.com/Cai2w/linkx/releases)。
+**0.1.0 开发预览** · Windows x64 与 macOS arm64 的编译、测试和打包结果见 [Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml)。[CI 测试包](docs/development.md#自动构建与测试)未做发布签名，仅供隔离验证。双端连接与真实升级仍待实机验证。正式安装包将在验证后发布到 [LinkX Releases](https://github.com/Cai2w/linkx/releases)。
 
 > [!WARNING]
 > **仅限可信局域网。** 桌面远控协议以明文传输密码、画面、输入、剪贴板和文件。连接后，对方可以操作电脑并访问当前用户可读的文件。不要把远控端口映射到公网。

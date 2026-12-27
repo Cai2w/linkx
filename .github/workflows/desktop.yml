@@ -114,6 +114,71 @@ jobs:
           Copy-Item $exe.FullName ci-out
           "$((Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  linkx.exe" > ci-out/SHA256SUMS
 
+      - name: Package and inspect macOS installer
+        if: runner.os == 'macOS'
+        env:
+          LINKX_SIGN_ID: '-'
+          LINKX_PKG_SIGN_ID: ''
+        run: |
+          tools/package-mac.sh --no-build
+          tools/package-mac-pkg.sh
+          pkg=linkx-macos-arm64.pkg
+          expanded="$RUNNER_TEMP/expanded"
+          pkgutil --expand-full "dist/$pkg" "$expanded"
+          component="$expanded/LinkX-app.pkg"
+          app="$component/Payload/LinkX.app"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = wang.cai2.linkx
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          test "$(lipo -archs "$app/Contents/MacOS/LinkX")" = arm64
+          codesign --verify --strict "$app"
+          codesign -dvvv "$app" 2>&1 | grep -F 'Signature=adhoc'
+          cmp dist/LinkX.app/Contents/MacOS/LinkX "$app/Contents/MacOS/LinkX"
+          cmp LICENSE "$app/Contents/Resources/UULAN-LICENSE.txt"
+          for script in preinstall postinstall; do
+            test -x "$component/Scripts/$script"
+            cmp "installer/macos/scripts/$script" "$component/Scripts/$script"
+          done
+          cp "dist/$pkg" ci-out/
+          (cd ci-out && shasum -a 256 "$pkg" >> SHA256SUMS)
+
+      - name: Package and inspect Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue) -and
+              !(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS' }
+          }
+          .\tools\package-windows.ps1 -SkipBuild
+          $setup = Get-Item dist/linkx-windows-x64-setup.exe
+          $exe = Get-Item target/release/linkx.exe
+          if ($setup.VersionInfo.ProductName -ne 'LinkX' -or
+              $setup.VersionInfo.ProductVersion -ne $exe.VersionInfo.ProductVersion) {
+            throw 'LinkX installer version resource mismatch'
+          }
+          # Extract selected payload files without starting the installer.
+          $out = Join-Path $env:RUNNER_TEMP 'expanded'
+          $files = @('LinkX.exe', 'UULAN-LICENSE.txt', 'LinkX.ico', 'MttVDD.inf', 'MttVDD.dll', 'MttVDD.cat')
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (!(Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source }
+          & $sevenZip e -y -r "-o$out" $setup.FullName @files
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect NSIS payload' }
+          foreach ($file in $files) {
+            $source = switch ($file) {
+              'LinkX.exe' { $exe.FullName }
+              'UULAN-LICENSE.txt' { 'LICENSE' }
+              'LinkX.ico' { 'installer/LinkX.ico' }
+              default { "dist/vdd/$file" }
+            }
+            if ((Get-FileHash "$out/$file").Hash -ne (Get-FileHash $source).Hash) {
+              throw "Unexpected installer payload: $file"
+            }
+          }
+          Copy-Item $setup.FullName ci-out
+          "$((Get-FileHash $setup.FullName).Hash.ToLowerInvariant())  $($setup.Name)" >> ci-out/SHA256SUMS
+
       - name: Include license and source revision
         run: |
           cp LICENSE NOTICE.md ci-out/

@@ -65,7 +65,16 @@ cargo build --locked --release -p linkx
 cargo test --locked --workspace --release --no-fail-fast
 ```
 
-每个平台通过后，在该次运行的 **Artifacts** 中保留 7 天的测试产物。解压下载包后查看 `COMMIT` 和 `SHA256SUMS`，分别确认源码提交及文件摘要。Windows 提供 `linkx.exe`，macOS 用 `linkx.tar.gz` 保留可执行权限。工作流只读源码，不生成安装包、不进行发布签名、不创建标签或 Release，应用更新器不会分发这些产物。
+每个平台测试通过后，工作流会复用刚编译的程序打包，静态检查包内文件后上传至该次运行的 **Artifacts**，保留 7 天。解压后查看 `COMMIT`，按 `SHA256SUMS` 核对两个文件。
+
+| 平台 | 编译产物 | 测试安装包 |
+| --- | --- | --- |
+| Windows x64 | `linkx.exe` | `linkx-windows-x64-setup.exe` |
+| macOS arm64 | `linkx.tar.gz`（保留可执行权限） | `linkx-macos-arm64.pkg` |
+
+Windows 运行器按需安装 NSIS，校验固定版本驱动，使用 7-Zip 解包核对程序、图标、许可和驱动。macOS 运行器对应用使用临时签名，展开 PKG 核对应用身份、签名、版本、架构和安装脚本。CI 不运行安装器。
+
+**仅供隔离测试。** Windows 安装程序和 macOS PKG 均未做发布签名，macOS 未公证。系统可能阻止打开，Mac 更新后可能需要重新授权。工作流只申请仓库读取权限，不创建标签或 Release，应用更新器不会分发这些产物。
 
 ## 检查
 
