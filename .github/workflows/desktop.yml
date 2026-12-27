@@ -3,8 +3,19 @@ name: Desktop CI
 on:
   push:
     branches: [main]
+    # NOTICE.md ships with the artifacts, so keep it in the build inputs.
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'PROTOCOL.md'
+      - 'UI_SPEC.md'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'PROTOCOL.md'
+      - 'UI_SPEC.md'
   workflow_dispatch:
     inputs:
       sign_macos:
@@ -83,6 +94,13 @@ jobs:
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
           rustc -vV
           rustc -vV | grep -F 'host: ${{ matrix.host }}'
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.platform }}
+          env-vars: DEVELOPER_DIR MACOSX_DEPLOYMENT_TARGET RC
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check LinkX source identity
         run: ${{ matrix.python }} tools/check-identity.py

@@ -58,7 +58,9 @@ cargo build --locked --release -p linkx
 
 ## 自动构建与测试
 
-[Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml) 在推送到 `main` 或向 `main` 提交拉取请求时运行，也可以在 Actions 页面选择 **Run workflow** 手动运行。Windows x64 和 macOS arm64 独立执行产品身份检查、Release 编译与工作区测试。
+[Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml) 在推送到 `main` 或向 `main` 提交拉取请求时运行。仅改动 `docs/`、各级 `README.md`、根目录的 `PROTOCOL.md` 或 `UI_SPEC.md` 时跳过。随产物分发的 `NOTICE.md` 仍触发构建。也可以在 Actions 页面选择 **Run workflow** 手动运行，不受路径过滤影响。
+
+Windows x64 和 macOS arm64 分别缓存 Rust 依赖及其编译产物，仅在 `main` 上写入缓存。无论是否命中缓存，两端都执行产品身份检查、Release 编译与工作区测试。
 
 ```sh
 cargo build --locked --release -p linkx
