@@ -65,7 +65,7 @@ cargo build --locked --release -p linkx
 cargo test --locked --workspace --release --no-fail-fast
 ```
 
-每个平台测试通过后，工作流会复用刚编译的程序打包，静态检查包内文件后上传至该次运行的 **Artifacts**，保留 7 天。解压后查看 `COMMIT`，按 `SHA256SUMS` 核对两个文件。
+常规构建在各平台通过测试后打包并静态检查，将下表中的文件上传到该次运行的 **Artifacts**，保留 7 天。解压后查看 `COMMIT`，按 `SHA256SUMS` 核对文件。
 
 | 平台 | 编译产物 | 测试安装包 |
 | --- | --- | --- |
@@ -75,6 +75,14 @@ cargo test --locked --workspace --release --no-fail-fast
 Windows 运行器按需安装 NSIS，校验固定版本驱动，使用 7-Zip 解包核对程序、图标、许可和驱动。macOS 运行器对应用使用临时签名，展开 PKG 核对应用身份、签名、版本、架构和安装脚本。CI 不运行安装器。
 
 **仅供隔离测试。** Windows 安装程序和 macOS PKG 均未做发布签名，macOS 未公证。系统可能阻止打开，Mac 更新后可能需要重新授权。工作流只申请仓库读取权限，不创建标签或 Release，应用更新器不会分发这些产物。
+
+### 长期签名测试包
+
+仅在 `main` 上手动运行 Desktop CI 并勾选 `sign_macos` 才会请求长期签名。普通推送、拉取请求和默认手动运行仍使用临时签名。签名构建的 macOS 编译任务只上传 `signing-input-` 开头的中间文件，不提供临时签名安装包。Windows 流程不变。
+
+两端均成功后，独立的 macOS 任务取回本次运行已测试的程序，核对提交与摘要，在临时钥匙串中签署 `LinkX.app`。密钥仅供签名步骤使用，清理后再封装 PKG，检查包内应用的证书指纹与签名。请下载 `linkx-macos-arm64-signed-` 开头的产物。这里签名的是应用，外层 PKG 未签名，未做 Apple 公证。不要用临时签名包覆盖长期签名版本，以免重新授权。
+
+维护者需把 `macos-signing` 环境限制到受信任的 `main` 分支。该环境的 Secrets 为 `LINKX_MAC_CERTIFICATE`（Base64 编码的加密 P12）和 `LINKX_MAC_CERTIFICATE_PASSWORD`，变量 `LINKX_MAC_CERTIFICATE_SHA256` 为预期证书 DER 的小写 SHA-256。签名失败时停止，绝不回退到临时签名。构建不发布版本。
 
 ## 检查
 
