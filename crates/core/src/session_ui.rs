@@ -1279,12 +1279,15 @@ mod tests {
     #[test]
     fn clarity_is_local_persistent_and_windows_only() {
         let mut saved: Settings = serde_json::from_str(r#"{"fps":90}"#).unwrap();
-        assert_eq!(saved.clarity, Clarity::Off);
+        assert_eq!(Settings::default().clarity, Clarity::Light);
+        assert_eq!(saved.clarity, Clarity::Light);
+        let initial = quality_items(&state(Viewer::Windows, &saved, None));
+        assert_eq!(lines(sub(&initial, "画面清晰度增强")), ["关闭", "✓轻度增强", "自适应增强"]);
         for viewer in [Viewer::Mac, WEB] {
             let q = quality_items(&state(viewer, &saved, None));
             assert!(!lines(&q).iter().any(|s| s.contains("画面清晰度增强")));
         }
-        for mode in [Clarity::Light, Clarity::Adaptive, Clarity::Off] {
+        for mode in [Clarity::Off, Clarity::Adaptive, Clarity::Light] {
             let cmd = Cmd::Clarity(mode);
             assert_eq!(Cmd::from_id(cmd.id()), Some(cmd));
             let before = saved.clone();

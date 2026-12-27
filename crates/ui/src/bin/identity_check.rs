@@ -9,13 +9,21 @@ fn main() {
     use gpui_kit::*;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use uulan_core::config::{Appearance, Config};
+    use uulan_core::config::{Appearance, Clarity, Config};
+    use uulan_core::proto::{OS_MAC, OS_WINDOWS};
     use uulan_core::second_screen::{Peer, Side};
     use uulan_ui::{AppState, HostBackend, MainView, Page};
 
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     use uulan_ui::{InstallStage, Msg, PreviewUpdates, TrayCmd};
+
+    // 模拟版本始终比当前版本高一个补丁号，避免升级后把更新用例变成同版检查。
+    fn preview_version() -> String {
+        let patch = env!("CARGO_PKG_VERSION_PATCH").parse::<u32>().unwrap() + 1;
+        format!("{}.{}.{patch}", env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"))
+    }
+
     #[derive(Default)]
     struct FakeFeed {
         checks: AtomicUsize,
@@ -33,25 +41,26 @@ fn main() {
             if self.offline.load(SeqCst) {
                 return Err("网络不可用，请稍后重试。".into());
             }
+            let version = preview_version();
             let assets = if self.missing.load(SeqCst) {
-                ""
+                String::new()
             } else {
-                r#"{"name":"linkx-macos-arm64.pkg","browser_download_url":"https://github.com/Cai2w/linkx/releases/download/v0.1.1/linkx-macos-arm64.pkg"},
-                   {"name":"SHA256SUMS","browser_download_url":"https://github.com/Cai2w/linkx/releases/download/v0.1.1/SHA256SUMS"}"#
+                format!(r#"{{"name":"linkx-macos-arm64.pkg","browser_download_url":"https://github.com/Cai2w/linkx/releases/download/v{version}/linkx-macos-arm64.pkg"}},
+                   {{"name":"SHA256SUMS","browser_download_url":"https://github.com/Cai2w/linkx/releases/download/v{version}/SHA256SUMS"}}"#)
             };
             Ok(format!(
-                r#"[{{"tag_name":"v0.1.1","html_url":"https://github.com/Cai2w/linkx/releases/tag/v0.1.1",
+                r#"[{{"tag_name":"v{version}","html_url":"https://github.com/Cai2w/linkx/releases/tag/v{version}",
                 "body":"- 改善小窗口的文字显示效果。\n- 修复部分设备重新连接时的显示问题。","assets":[{assets}]}}]"#
             ))
         }
         fn checksums(&self, url: &str) -> Result<String, String> {
-            assert_eq!(url, "https://github.com/Cai2w/linkx/releases/download/v0.1.1/SHA256SUMS");
+            assert_eq!(url, format!("https://github.com/Cai2w/linkx/releases/download/v{}/SHA256SUMS", preview_version()));
             Ok("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  linkx-macos-arm64.pkg\n".into())
         }
         fn download(&self, url: &str, mut output: std::fs::File) -> Result<(), String> {
             assert_eq!(
                 url,
-                "https://github.com/Cai2w/linkx/releases/download/v0.1.1/linkx-macos-arm64.pkg"
+                format!("https://github.com/Cai2w/linkx/releases/download/v{}/linkx-macos-arm64.pkg", preview_version())
             );
             self.downloads.fetch_add(1, SeqCst);
             let until = std::time::Instant::now() + Duration::from_secs(8);
@@ -177,6 +186,33 @@ fn main() {
     page(&mut cx, Page::Settings);
     capture(&mut cx, "settings");
     println!("PASS pages.devices-screen-settings");
+    // 切换模拟的控制端平台。主窗口与会话菜单应读写同一个配置字段。
+    assert!(cx.update_window(handle, |_, w, _| w.try_find(("clarity-choice", 0usize)).is_none()).unwrap());
+    let platform_os = |cx: &mut HeadlessAppContext, os| {
+        cx.update(|cx| state.update(cx, |s, cx| {
+            s.platform.os = os;
+            cx.notify();
+        }));
+        render(cx);
+    };
+    platform_os(&mut cx, OS_WINDOWS);
+    assert_eq!(cx.update(|cx| state.read(cx).cfg.settings.clarity), Clarity::Light);
+    for (ix, expected) in [(0usize, Clarity::Off), (2, Clarity::Adaptive), (1, Clarity::Light)] {
+        cx.update_window(handle, |_, w, cx| w.click(("clarity-choice", ix), cx)).unwrap();
+        render(&mut cx);
+        assert_eq!(Config::load().settings.clarity, expected);
+    }
+    let before = Config::load().settings;
+    let mut after = before.clone();
+    after.clarity = Clarity::Adaptive;
+    let tx = cx.update(|cx| state.read(cx).sender());
+    tx.unbounded_send(Msg::SettingsSaved(0, before, after)).unwrap();
+    render(&mut cx);
+    assert_eq!(cx.update(|cx| state.read(cx).cfg.settings.clarity), Clarity::Adaptive);
+    assert_eq!(Config::load().settings.clarity, Clarity::Adaptive);
+    capture(&mut cx, "settings-windows-clarity");
+    platform_os(&mut cx, OS_MAC);
+    println!("PASS settings.windows-clarity");
     page(&mut cx, Page::About);
     assert!(has(&mut cx, "copy-license"));
     assert!(has(&mut cx, "check-updates"));
@@ -292,7 +328,7 @@ fn main() {
     assert_eq!(feed.downloads.load(SeqCst), 3);
     println!("PASS updates.tray-one-click-with-session");
     click(&mut cx, "about-update-skip");
-    assert_eq!(Config::load().ui.skipped_update, "0.1.1");
+    assert_eq!(Config::load().ui.skipped_update, preview_version());
     tx.unbounded_send(Msg::Tray(TrayCmd::OpenUpdate)).unwrap();
     render(&mut cx);
     assert!(cx.update(|cx| state.read(cx).update_offer().is_none()));

@@ -18,7 +18,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, IndexPath, Sizable as _, Theme, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use uulan_core::config::{Appearance, CodecPref, Quality, Resolution, SavedHost, FPS_CHOICES};
+use uulan_core::config::{Appearance, Clarity, CodecPref, Quality, Resolution, SavedHost, FPS_CHOICES};
 use uulan_core::discovery::Found;
 use uulan_core::keymap::{KeyMap, ModKey};
 use uulan_core::proto::{DisplayInfo, OS_MAC, OS_WINDOWS};
@@ -1536,6 +1536,7 @@ impl MainView {
         let ui = s.cfg.ui.clone();
         // Changed while sessions run: for the next connection (each session keeps its own).
         let in_session = !s.running.is_empty();
+        let windows_viewer = s.platform.os == OS_WINDOWS;
         let (autostart_on, autostart_busy, autostart_error) = (s.autostart, s.autostart_busy, s.autostart_error.clone());
         type Set = fn(&mut uulan_core::config::Config, bool);
         let toggle = |id: &'static str, label: &'static str, tip: &'static str, value: bool, set: Set, first: bool, cx: &mut Context<Self>| {
@@ -1652,6 +1653,30 @@ impl MainView {
                             false,
                             &theme,
                         ))
+                        .when(windows_viewer, |g| {
+                            let choices = segmented(
+                                "clarity-choice",
+                                Clarity::ALL.iter().map(|m| m.label().to_string()).collect(),
+                                Clarity::ALL.iter().position(|m| *m == st.clarity),
+                                false,
+                                &theme,
+                                cx.listener(|this, ix: &usize, _, cx| {
+                                    let Some(&mode) = Clarity::ALL.get(*ix) else { return };
+                                    this.state.update(cx, |s, cx| {
+                                        s.cfg.settings.clarity = mode;
+                                        s.save();
+                                        cx.notify();
+                                    });
+                                }),
+                            );
+                            g.child(setting_row(
+                                "画面清晰度增强",
+                                Some("仅在缩小画面时增强文字边缘。自适应增强会根据明暗反差调整力度。".into()),
+                                choices,
+                                false,
+                                &theme,
+                            ))
+                        })
                         .child(toggle("fullscreen", "全屏启动", fullscreen_tip, st.fullscreen, |c, v| c.settings.fullscreen = v, false, cx))
                         .when(cfg!(windows), |g| {
                             g.child(toggle(
@@ -2222,6 +2247,7 @@ fn segmented(
             let f = on_pick.clone();
             div()
                 .id((id, i))
+                .test_support()
                 .h(px(24.))
                 .px_2p5()
                 .flex()

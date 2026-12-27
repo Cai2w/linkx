@@ -185,8 +185,8 @@ impl EdgeSide {
 /// Windows 控制端缩小画面时的本地显示方式，不参与串流协商。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Clarity {
-    #[default]
     Off,
+    #[default]
     Light,
     Adaptive,
 }
@@ -265,7 +265,7 @@ impl Default for Settings {
             key_map: None,
             fullscreen: false,
             vsync: false,
-            clarity: Clarity::Off,
+            clarity: Clarity::default(),
             show_stats: true,
             show_toolbar: true,
             edge_side: EdgeSide::Top,
