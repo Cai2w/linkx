@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Cai2w/linkx/releases/tag/v0.1.0">v0.1.0 公开测试版</a> ·
+  <a href="https://github.com/Cai2w/linkx/releases/latest">最新公开测试版</a> ·
   <a href="docs/guide.md">使用指南</a> ·
   <a href="docs/development.md">从源码构建</a> ·
   <a href="PROTOCOL.md">通信协议</a> ·
@@ -22,14 +22,14 @@ LinkX 让同一局域网中的两台电脑直接连接，无需注册账号或�
 > [!WARNING]
 > **仅在可信局域网内使用。** 桌面远控协议以明文传输密码、画面、键鼠输入、剪贴板和文件。连接成功后，对方可以操作电脑并访问当前用户可读的文件。请使用独立密码，不要把远控端口映射到公网。
 
-## 下载 v0.1.0
+## 下载公开测试版
 
 | 平台 | 安装包 | 安装提示 |
 | --- | --- | --- |
-| Windows 10 / 11 · x64 | [下载 EXE](https://github.com/Cai2w/linkx/releases/download/v0.1.0/linkx-windows-x64-setup.exe) | 安装程序未签名。仅用来控制 Mac 时，可不选系统服务。 |
-| macOS 14 及以上 · Apple Silicon | [下载 PKG](https://github.com/Cai2w/linkx/releases/download/v0.1.0/linkx-macos-arm64.pkg) | 应用使用项目自签名，PKG 未签名，未经过 Apple 公证。 |
+| Windows 10 / 11 · x64 | [下载 EXE](https://github.com/Cai2w/linkx/releases/latest/download/linkx-windows-x64-setup.exe) | 安装程序未签名。仅用来控制 Mac 时，可不选系统服务。 |
+| macOS 14 及以上 · Apple Silicon | [下载 PKG](https://github.com/Cai2w/linkx/releases/latest/download/linkx-macos-arm64.pkg) | 应用使用项目自签名，PKG 未签名，未经过 Apple 公证。 |
 
-首次安装前请核对 [SHA256SUMS](https://github.com/Cai2w/linkx/releases/download/v0.1.0/SHA256SUMS)。系统可能提示无法验证开发者，请先阅读[安装与校验说明](docs/guide.md#安装与校验)。远程维护无显示器的电脑时，请先准备好其他可用的控制方式。
+已安装 LinkX 的用户可在「关于」中检查更新。安装会中断远控，请先保存工作。首次安装前请核对 [SHA256SUMS](https://github.com/Cai2w/linkx/releases/latest/download/SHA256SUMS)。系统可能提示无法验证开发者，请先阅读[安装与校验说明](docs/guide.md#安装与校验)。远程维护无显示器的电脑时，请先准备好其他可用的控制方式。
 
 ## 第一次连接
 
@@ -58,14 +58,14 @@ LinkX 让同一局域网中的两台电脑直接连接，无需注册账号或�
 
 ## 测试范围与反馈
 
-首版已在 Windows 控制无头 Mac 的场景下试用，覆盖小窗缩放、主动重连、键鼠、双向剪贴板、文件传输、音频及后台运行。反向控制、长期稳定性和跨版本升级后的授权延续仍待进一步验证。已知限制见[版本说明](https://github.com/Cai2w/linkx/releases/tag/v0.1.0)。
+首版已在 Windows 控制无头 Mac 的场景下试用，覆盖小窗缩放、主动重连、键鼠、双向剪贴板、文件传输、音频及后台运行。反向控制、长期稳定性和跨版本升级后的授权延续仍待进一步验证。已知限制见[版本说明](https://github.com/Cai2w/linkx/releases/latest)。
 
-更新请使用「关于」页或 [LinkX Releases](https://github.com/Cai2w/linkx/releases)。安装更新会中断会话，请先保存工作。开发者可查看[构建与测试指南](docs/development.md)和 [Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml)。
+更新请使用「关于」页或 [LinkX Releases](https://github.com/Cai2w/linkx/releases)。开发者可查看[构建与测试指南](docs/development.md)和 [Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml)。
 
 遇到问题时，欢迎在 [Issues](https://github.com/Cai2w/linkx/issues) 提供两端的系统版本、LinkX 版本、复现步骤及实际结果。请先遮挡密码、设备地址和个人路径，不要上传完整配置或原始日志。
 
 ## 来源与致谢
 
-LinkX 基于 [UULAN v1.1.0](https://github.com/jizizr/uulan/tree/v1.1.0) 独立维护，沿用其远控引擎与 v2 协议。感谢 [jizizr](https://github.com/jizizr) 和上游贡献者，特别感谢 [EdwinHu-OvO](https://github.com/EdwinHu-OvO) 在局部更新方面的工作（[上游 #22](https://github.com/jizizr/uulan/pull/22)、[上游 #26](https://github.com/jizizr/uulan/pull/26)）。
+LinkX 基于 [UULAN v1.1.0](https://github.com/jizizr/uulan/tree/v1.1.0) 独立维护，沿用其远控引擎与 v2 协议。0.1.1 源码还纳入了 [NVIDIA 被控端切换编码档位时的花屏修复](https://github.com/jizizr/uulan/commit/db3cb60cce4647b17350ebe60dff524c5ebb1176)。感谢 [jizizr](https://github.com/jizizr) 和上游贡献者，特别感谢 [EdwinHu-OvO](https://github.com/EdwinHu-OvO) 在局部更新方面的工作（[上游 #22](https://github.com/jizizr/uulan/pull/22)、[上游 #26](https://github.com/jizizr/uulan/pull/26)）。
 
 源码按 [MIT License](LICENSE) 提供。上游版权声明、代码来源与第三方组件见[来源说明](NOTICE.md)。
