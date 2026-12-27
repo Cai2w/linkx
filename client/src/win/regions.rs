@@ -13,10 +13,10 @@
 //! Either way no pasted block's colour is blended with the unrelated block next to it in the atlas:
 //! that would draw coloured lines along the edges.
 use super::decoder::{Decoded, Decoder, Keep};
-use anyhow::{anyhow, bail, Context, Result};
+use super::shader::compile;
+use anyhow::{bail, Context, Result};
 use uulan_core::regions::{self, Move, Rect, Route};
-use windows::core::{s, PCSTR};
-use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::core::s;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -308,7 +308,7 @@ struct Painter {
 impl Painter {
     fn new(device: &ID3D11Device) -> Result<Self> {
         unsafe {
-            let code = compile(s!("vs"), s!("vs_4_0"))?;
+            let code = compile(SHADERS, s!("vs"), s!("vs_4_0"))?;
             let (mut vs, mut layout, mut rasterizer, mut target) = (None, None, None, None);
             device.CreateVertexShader(&code, None, Some(&mut vs)).context("region vertex shader")?;
             let part = |name, format, offset| D3D11_INPUT_ELEMENT_DESC {
@@ -329,7 +329,7 @@ impl Painter {
             let pixel = |name| -> Result<ID3D11PixelShader> {
                 let mut ps = None;
                 device
-                    .CreatePixelShader(&compile(name, s!("ps_4_0"))?, None, Some(&mut ps))
+                    .CreatePixelShader(&compile(SHADERS, name, s!("ps_4_0"))?, None, Some(&mut ps))
                     .context("region pixel shader")?;
                 Ok(ps.unwrap())
             };
@@ -477,31 +477,6 @@ impl Painter {
         }
         Ok(())
     }
-}
-
-unsafe fn compile(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
-    let (mut code, mut errors) = (None, None);
-    let r = D3DCompile(
-        SHADERS.as_ptr().cast(),
-        SHADERS.len(),
-        PCSTR::null(),
-        None,
-        None,
-        entry,
-        target,
-        0,
-        0,
-        &mut code,
-        Some(&mut errors),
-    );
-    let bytes = |b: &ID3DBlob| {
-        std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec()
-    };
-    if let Err(e) = r {
-        let msg = errors.map(|b| String::from_utf8_lossy(&bytes(&b)).into_owned());
-        return Err(anyhow!("compiling the region shaders: {e} {}", msg.unwrap_or_default()));
-    }
-    Ok(bytes(&code.context("no shader code")?))
 }
 
 // Both peers retain reference chains for the three most recently submitted atlas dimensions.

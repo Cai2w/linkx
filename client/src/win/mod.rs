@@ -12,10 +12,12 @@ mod cursor;
 pub(crate) mod d3d11va;
 mod decode_test;
 mod decoder;
+mod enhance;
 mod hevc;
 mod regions;
 pub(crate) mod instance;
 mod renderer;
+mod shader;
 pub(crate) mod shell;
 mod window;
 
@@ -675,6 +677,7 @@ pub const WM_APP_CLIP_IMAGE: u32 = WM_APP + 13;
 pub const WM_APP_VIDEO_STUCK: u32 = WM_APP + 14;
 /// A key was pressed in a second screen that doesn't take this PC's: `Ui::hands_off`.
 pub const WM_APP_HANDS_OFF: u32 = WM_APP + 15;
+pub const WM_APP_CLARITY_FALLBACK: u32 = WM_APP + 16;
 
 /// A connection's video, handed to the render thread.
 pub struct Stream {
@@ -699,6 +702,7 @@ pub struct Shared {
     pub stream_size: AtomicU64,
     pub quit: AtomicBool,
     pub vsync: AtomicBool,
+    pub clarity: AtomicU32,
     pub fatal: Mutex<Option<String>>,
     /// (connection generation, event)
     pub events: Mutex<VecDeque<(u32, crate::net::Event)>>,
@@ -876,6 +880,7 @@ fn session(req: SessionRequest, ctl: SessionCtl, client: Client) -> Result<windo
         stream_size: AtomicU64::new(0),
         quit: AtomicBool::new(false),
         vsync: AtomicBool::new(req.settings.vsync),
+        clarity: AtomicU32::new(req.settings.clarity as u32),
         fatal: Mutex::new(None),
         events: Mutex::new(VecDeque::new()),
         decoder_name: Mutex::new(String::new()),
@@ -1286,7 +1291,9 @@ fn render_thread(renderer: renderer::Renderer, shared: &Shared, streams: Receive
             std::thread::sleep(Duration::from_millis(8));
         }
 
-        let mut redraw = false;
+        // 没有新帧时也要用保留的最后一帧预览新设置。
+        let mode = crate::config::Clarity::ALL[shared.clarity.load(Relaxed) as usize];
+        let mut redraw = renderer.set_clarity(mode);
         if shared.resized.swap(false, Relaxed) {
             renderer.resize(shared.size())?;
             redraw = true;
@@ -1325,6 +1332,9 @@ fn render_thread(renderer: renderer::Renderer, shared: &Shared, streams: Receive
             if let Some((d, v)) = last.as_ref() {
                 shared.watched_draw(&mut renderer, d, *v)?;
             }
+        }
+        if renderer.take_clarity_fallback() {
+            post(hwnd, WM_APP_CLARITY_FALLBACK, 0);
         }
     }
     Ok(())

@@ -182,6 +182,27 @@ impl EdgeSide {
     }
 }
 
+/// Windows 控制端缩小画面时的本地显示方式，不参与串流协商。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clarity {
+    #[default]
+    Off,
+    Light,
+    Adaptive,
+}
+
+impl Clarity {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Adaptive];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::Light => "轻度增强",
+            Self::Adaptive => "自适应增强",
+        }
+    }
+}
+
 pub const FPS_CHOICES: [u16; 5] = [30, 60, 90, 120, 144];
 
 /// This viewer composes region updates (client/src/win/regions.rs, ViewerRegions.swift).
@@ -211,6 +232,7 @@ pub struct Settings {
     pub key_map: Option<KeyMap>,
     pub fullscreen: bool,
     pub vsync: bool,
+    pub clarity: Clarity,
     pub show_stats: bool,
     /// Fullscreen: the floating button.
     pub show_toolbar: bool,
@@ -243,6 +265,7 @@ impl Default for Settings {
             key_map: None,
             fullscreen: false,
             vsync: false,
+            clarity: Clarity::Off,
             show_stats: true,
             show_toolbar: true,
             edge_side: EdgeSide::Top,

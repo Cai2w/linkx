@@ -10,6 +10,8 @@
 
 #[cfg(windows)]
 mod autostart;
+#[cfg(any(windows, test))]
+mod clarity;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]

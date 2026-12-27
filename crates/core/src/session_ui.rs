@@ -3,7 +3,7 @@
 //! (the Mac glue sends `to_json` of these to the Swift side), the web viewer with HTML (same JSON). Command ids are stable: Windows
 //! uses them as menu ids, the Mac viewer as NSMenuItem tags and in its events.
 
-use crate::config::{CodecPref, Quality, Resolution, Settings, FPS_CHOICES};
+use crate::config::{Clarity, CodecPref, Quality, Resolution, Settings, FPS_CHOICES};
 use crate::keymap::{KeyMap, ModKey};
 use crate::net::SessionInfo;
 use crate::proto::{self, DisplayInfo, OS_MAC, OS_WINDOWS};
@@ -62,6 +62,7 @@ pub enum Cmd {
     /// 按键映射 back to the default.
     ResetKeys,
     Vsync,
+    Clarity(Clarity),
     Stats,
     Toolbar,
     /// Index into `combos(host_os)`.
@@ -105,6 +106,7 @@ const ID_RES: u32 = 1100;
 const ID_FPS: u32 = 1200;
 const ID_QUALITY: u32 = 1300;
 const ID_CODEC: u32 = 1400;
+const ID_CLARITY: u32 = 1521;
 const ID_SUPER_SCREEN: u32 = 1540;
 const ID_KEY: u32 = 1550;
 const ID_PLACE: u32 = 1560;
@@ -126,6 +128,7 @@ impl Cmd {
             Cmd::Clipboard => 1503,
             Cmd::CursorInVideo => 1504,
             Cmd::Vsync => 1506,
+            Cmd::Clarity(mode) => ID_CLARITY + mode as u32,
             Cmd::Stats => 1507,
             Cmd::Toolbar => 1508,
             Cmd::Privacy => 1509,
@@ -167,6 +170,7 @@ impl Cmd {
             1503 => Cmd::Clipboard,
             1504 => Cmd::CursorInVideo,
             1506 => Cmd::Vsync,
+            _ if at(ID_CLARITY, Clarity::ALL.len()).is_some() => Cmd::Clarity(Clarity::ALL[(id - ID_CLARITY) as usize]),
             1507 => Cmd::Stats,
             1508 => Cmd::Toolbar,
             1509 => Cmd::Privacy,
@@ -622,6 +626,10 @@ fn quality_items(st: &State) -> Vec<Entry> {
     out.push(Entry::Sub { label: "编码".into(), icon: None, items });
     out.push(chroma_444_entry(st));
     out.push(regions_entry(st));
+    if st.viewer == Viewer::Windows {
+        let items = Clarity::ALL.map(|m| Entry::cmd(m.label(), Cmd::Clarity(m), m == s.clarity)).to_vec();
+        out.push(Entry::Sub { label: "画面清晰度增强".into(), icon: None, items });
+    }
     out.push(Entry::Separator);
     out.push(Entry::cmd("刷新画面", Cmd::Refresh, false));
     out
@@ -1066,6 +1074,10 @@ pub fn apply(cmd: Cmd, s: &mut Settings, game: bool) -> Option<bool> {
             s.set_keys(KeyMap::default());
             false
         }
+        Cmd::Clarity(mode) => {
+            s.clarity = mode;
+            false
+        }
         Cmd::Vsync => {
             s.vsync = !s.vsync;
             false
@@ -1265,6 +1277,30 @@ mod tests {
     }
 
     #[test]
+    fn clarity_is_local_persistent_and_windows_only() {
+        let mut saved: Settings = serde_json::from_str(r#"{"fps":90}"#).unwrap();
+        assert_eq!(saved.clarity, Clarity::Off);
+        for viewer in [Viewer::Mac, WEB] {
+            let q = quality_items(&state(viewer, &saved, None));
+            assert!(!lines(&q).iter().any(|s| s.contains("画面清晰度增强")));
+        }
+        for mode in [Clarity::Light, Clarity::Adaptive, Clarity::Off] {
+            let cmd = Cmd::Clarity(mode);
+            assert_eq!(Cmd::from_id(cmd.id()), Some(cmd));
+            let before = saved.clone();
+            let mut after = before.clone();
+            assert_eq!(apply(cmd, &mut after, false), Some(false));
+            saved.apply_changes(&before, &after);
+            saved = serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+            assert_eq!(saved.clarity, mode);
+            assert_eq!(saved.fps, 90);
+            let q = quality_items(&state(Viewer::Windows, &saved, None));
+            let expected = Clarity::ALL.map(|m| format!("{}{}", if m == mode { "✓" } else { "" }, m.label()));
+            assert_eq!(lines(sub(&q, "画面清晰度增强")), expected);
+        }
+    }
+
+    #[test]
     fn ids_round_trip() {
         let s = Settings::default();
         let st = stream(OS_WINDOWS, 3);
@@ -1445,7 +1481,7 @@ mod tests {
         let q = lines(sub(&w, "画质"));
         assert_eq!(q[2], "✓超清（约 66 Mbit/s）");
         assert_eq!(q[5..12], ["-", "144 帧", "✓120 帧", "90 帧", "60 帧", "30 帧", "-"]);
-        assert_eq!(q[12..], ["编码 ▸", "4:4:4 清晰文字（办公/代码）", "局部更新（4K 高帧率）（需要新版 Mac 被控端）", "-", "刷新画面"]);
+        assert_eq!(q[12..], ["编码 ▸", "4:4:4 清晰文字（办公/代码）", "局部更新（4K 高帧率）（需要新版 Mac 被控端）", "画面清晰度增强 ▸", "-", "刷新画面"]);
         // The connection details are the first lines of 更多.
         let more = lines(sub(&w, "更多"));
         assert!(more[0].starts_with("pc  2560×1440 @120"));

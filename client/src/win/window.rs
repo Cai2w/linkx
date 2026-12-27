@@ -1956,6 +1956,7 @@ impl Ui {
                         }
                     }
                     Cmd::Vsync => self.shared.vsync.store(r.settings.vsync, Relaxed),
+                    Cmd::Clarity(mode) => self.shared.clarity.store(mode as u32, Relaxed),
                     _ => {}
                 }
             } else if let Cmd::Display(k) = cmd {
@@ -2745,6 +2746,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_APP_PASTE => {
             ui.on_paste_key();
+            LRESULT(0)
+        }
+        super::WM_APP_CLARITY_FALLBACK => {
+            ui.set_notice("画面清晰度增强暂不可用，已恢复普通显示。可在画质菜单关闭后重新开启");
             LRESULT(0)
         }
         WM_APP_NO_444 => {

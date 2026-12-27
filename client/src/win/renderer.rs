@@ -1,7 +1,10 @@
 //! D3D11 presentation: the decoder's NV12 surface is converted and scaled to the
 //! flip-model swap chain by the GPU's fixed-function video processor in one Blt.
+//! 开启增强后，仅在缩小时走独立的着色器通道，其他情况保持原来的单次视频处理。
 
 use super::decoder::Decoded;
+use super::enhance::{self, Enhancer};
+use crate::config::Clarity;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
@@ -22,6 +25,10 @@ pub struct Renderer {
     pub vsync: bool,
     size: (u32, u32),
     vp: Option<Vp>,
+    clarity: Clarity,
+    enhancer: Option<Enhancer>,
+    clarity_failed: bool,
+    notify_fallback: bool,
 }
 
 // SAFETY: The D3D11 device is configured with `ID3D11Multithread::SetMultithreadProtected(true)`
@@ -36,6 +43,8 @@ struct Vp {
     inputs: HashMap<(usize, u32), ID3D11VideoProcessorInputView>,
     in_size: (u32, u32),
     in_format: DXGI_FORMAT,
+    // 非空时，视频处理器仅做颜色转换，保持有效画面原尺寸。
+    rgb: Option<((u32, u32), ID3D11ShaderResourceView)>,
 }
 
 /// Largest rect with the video's aspect ratio centred in the client area.
@@ -123,7 +132,35 @@ impl Renderer {
             let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_WINDOW_CHANGES);
             super::log_crumb(&format!("swapchain_ok {}x{} tearing={}", desc.Width, desc.Height, tearing));
 
-            Ok(Renderer { device, vdev, vctx, swapchain, tearing, vsync, size: (desc.Width, desc.Height), vp: None })
+            Ok(Renderer {
+                device, vdev, vctx, swapchain, tearing, vsync, size: (desc.Width, desc.Height), vp: None,
+                clarity: Clarity::Off, enhancer: None, clarity_failed: false, notify_fallback: false,
+            })
+        }
+    }
+
+    pub fn set_clarity(&mut self, mode: Clarity) -> bool {
+        if self.clarity == mode {
+            return false;
+        }
+        self.clarity = mode;
+        self.clarity_failed = false;
+        if mode == Clarity::Off {
+            self.release_buffers();
+        }
+        true
+    }
+
+    pub fn take_clarity_fallback(&mut self) -> bool {
+        std::mem::take(&mut self.notify_fallback)
+    }
+
+    fn release_buffers(&mut self) {
+        if let Some(enhancer) = &mut self.enhancer {
+            enhancer.release_buffers();
+        }
+        if self.vp.as_ref().is_some_and(|vp| vp.rgb.is_some()) {
+            self.vp = None;
         }
     }
 
@@ -135,6 +172,7 @@ impl Renderer {
         if size.0 == 0 || size.1 == 0 || size == self.size {
             return Ok(());
         }
+        self.release_buffers();
         self.vp = None; // releases the back-buffer view
         unsafe {
             let flags = if self.tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) };
@@ -145,29 +183,39 @@ impl Renderer {
     }
 
     pub fn invalidate_inputs(&mut self) {
+        self.release_buffers();
         if let Some(vp) = self.vp.as_mut() {
             vp.inputs.clear();
         }
     }
 
-    unsafe fn ensure_vp(&mut self, in_size: (u32, u32), in_format: DXGI_FORMAT) -> Result<()> {
-        if self.vp.as_ref().is_some_and(|v| v.in_size == in_size && v.in_format == in_format) {
+    unsafe fn ensure_vp(&mut self, in_size: (u32, u32), in_format: DXGI_FORMAT, convert: Option<(u32, u32)>) -> Result<()> {
+        if self.vp.as_ref().is_some_and(|v| {
+            v.in_size == in_size && v.in_format == in_format && v.rgb.as_ref().map(|r| r.0) == convert
+        }) {
             return Ok(());
         }
         self.vp = None;
+        let output = convert.unwrap_or(self.size);
         let desc = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
             InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             InputFrameRate: DXGI_RATIONAL { Numerator: 60, Denominator: 1 },
             InputWidth: in_size.0,
             InputHeight: in_size.1,
             OutputFrameRate: DXGI_RATIONAL { Numerator: 60, Denominator: 1 },
-            OutputWidth: self.size.0,
-            OutputHeight: self.size.1,
+            OutputWidth: output.0,
+            OutputHeight: output.1,
             Usage: D3D11_VIDEO_USAGE_OPTIMAL_SPEED,
         };
         let en = self.vdev.CreateVideoProcessorEnumerator(&desc).context("CreateVideoProcessorEnumerator")?;
         let vp = self.vdev.CreateVideoProcessor(&en, 0).context("CreateVideoProcessor")?;
-        let back: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
+        let (back, rgb) = if let Some(size) = convert {
+            let tex = enhance::surface(&self.device, size, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+            let read = enhance::read_view(&self.device, &tex)?;
+            (tex, Some((size, read)))
+        } else {
+            (self.swapchain.GetBuffer(0)?, None)
+        };
         let ovd = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
             ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
             Anonymous: D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_VPOV { MipSlice: 0 } },
@@ -198,16 +246,13 @@ impl Renderer {
         v.VideoProcessorSetOutputBackgroundColor(&vp, false, &black);
         v.VideoProcessorSetOutputTargetRect(&vp, false, None);
 
-        self.vp = Some(Vp { en, vp, out: out.unwrap(), inputs: HashMap::new(), in_size, in_format });
+        self.vp = Some(Vp { en, vp, out: out.unwrap(), inputs: HashMap::new(), in_size, in_format, rgb });
         Ok(())
     }
 
-    /// Draws a decoded picture (`video` = picture size) letterboxed into the window and presents.
-    pub fn draw(&mut self, d: &Decoded, video: (u32, u32)) -> Result<()> {
+    fn blit(&mut self, d: &Decoded, td: &D3D11_TEXTURE2D_DESC, video: (u32, u32), dst: RECT, convert: bool) -> Result<()> {
         unsafe {
-            let mut td = D3D11_TEXTURE2D_DESC::default();
-            d.texture.GetDesc(&mut td);
-            self.ensure_vp((td.Width, td.Height), td.Format)?;
+            self.ensure_vp((td.Width, td.Height), td.Format, convert.then_some(video))?;
             let vp = self.vp.as_mut().unwrap();
 
             let key = (d.texture.as_raw() as usize, d.index);
@@ -237,7 +282,6 @@ impl Renderer {
                 right: video.0.min(td.Width) as i32,
                 bottom: video.1.min(td.Height) as i32,
             };
-            let dst = fit_exact(self.size, video);
             self.vctx.VideoProcessorSetStreamSourceRect(&vp.vp, 0, true, Some(&src));
             self.vctx.VideoProcessorSetStreamDestRect(&vp.vp, 0, true, Some(&dst));
 
@@ -256,8 +300,50 @@ impl Renderer {
             };
             let r = self.vctx.VideoProcessorBlt(&vp.vp, &vp.out, 0, std::slice::from_ref(&stream));
             ManuallyDrop::drop(&mut stream.pInputSurface);
-            r.context("VideoProcessorBlt")?;
+            r.context("VideoProcessorBlt")
+        }
+    }
 
+    fn enhanced(&mut self, d: &Decoded, td: &D3D11_TEXTURE2D_DESC, src: (u32, u32), rect: RECT, size: (u32, u32)) -> Result<()> {
+        if self.enhancer.is_none() {
+            self.enhancer = Some(Enhancer::new(&self.device)?);
+        }
+        let enhancer = self.enhancer.as_mut().unwrap();
+        enhancer.prepare(src, size, || Ok(unsafe { self.swapchain.GetBuffer(0)? }))?;
+        let input = if td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && (td.Width, td.Height) == src && td.ArraySize == 1 {
+            // 4:4:4 局部更新已经合成为可直接采样的 BGRA 画布。
+            enhancer.canvas_view(&d.texture)?
+        } else {
+            // 解码器的 NV12 / AYUV 纹理可能不允许直接采样。复用原有色彩转换，排除编码补齐区。
+            let full = RECT { left: 0, top: 0, right: src.0 as i32, bottom: src.1 as i32 };
+            self.blit(d, td, src, full, true)?;
+            self.vp.as_ref().and_then(|vp| vp.rgb.as_ref()).context("缺少颜色转换输出")?.1.clone()
+        };
+        self.enhancer.as_ref().unwrap().draw(&input, rect, self.clarity);
+        Ok(())
+    }
+
+    /// Draws a decoded picture (`video` = picture size) letterboxed into the window and presents.
+    pub fn draw(&mut self, d: &Decoded, video: (u32, u32)) -> Result<()> {
+        let mut td = D3D11_TEXTURE2D_DESC::default();
+        unsafe { d.texture.GetDesc(&mut td) };
+        let rect = fit_exact(self.size, video);
+        let size = ((rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32);
+        let src = (video.0.min(td.Width), video.1.min(td.Height));
+        if self.clarity != Clarity::Off && !self.clarity_failed && crate::clarity::shrinking(src, size) {
+            if let Err(e) = self.enhanced(d, &td, src, rect, size) {
+                // 增强失败不能触发上层的 4:4:4 降级重连，同一帧立即重试普通显示。
+                super::log_crumb(&format!("画面增强已回退：{e:#}"));
+                self.clarity_failed = true;
+                self.notify_fallback = true;
+                self.release_buffers();
+                self.blit(d, &td, video, rect, false)?;
+            }
+        } else {
+            self.release_buffers();
+            self.blit(d, &td, video, rect, false)?;
+        }
+        unsafe {
             let (interval, flags) = if self.vsync {
                 (1, DXGI_PRESENT(0))
             } else if self.tearing {
@@ -268,5 +354,24 @@ impl Renderer {
             self.swapchain.Present(interval, flags).ok().context("Present")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clarity_follows_the_fitted_picture_instead_of_window_state() {
+        let scaled = |client, video| {
+            let r = fit_exact(client, video);
+            let dst = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            (dst, crate::clarity::shrinking(video, dst))
+        };
+        assert_eq!(scaled((2560, 1358), (2560, 1440)), ((2414, 1358), true));
+        assert_eq!(scaled((2560, 1440), (2560, 1440)), ((2560, 1440), false));
+        assert_eq!(scaled((2560, 1440), (3840, 2160)), ((2560, 1440), true));
+        assert_eq!(scaled((2560, 1358), (2412, 1356)), ((2412, 1356), false));
+        assert_eq!(scaled((2560, 1440), (1920, 1080)), ((2560, 1440), false));
     }
 }
