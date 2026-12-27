@@ -1,0 +1,76 @@
+name: macOS signing probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check macOS toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustc -vV
+          "$(brew --prefix openssl@3)/bin/openssl" version
+
+      - name: Build current and next patch versions in disposable trees
+        shell: bash
+        run: |
+          for variant in current next; do
+            tree="$RUNNER_TEMP/$variant"
+            mkdir "$tree"
+            git archive "$GITHUB_SHA" | tar -x -C "$tree"
+            (
+              cd "$tree"
+              if [[ "$variant" == next ]]; then
+                python3 - <<'PY'
+          import re
+          from pathlib import Path
+          manifest, lock = Path("Cargo.toml"), Path("Cargo.lock")
+          text = manifest.read_text()
+          version = re.search(r'(?m)^version = "(\d+\.\d+\.\d+)"$', text)[1]
+          prefix, patch = version.rsplit(".", 1)
+          newer = f"{prefix}.{int(patch) + 1}"
+          before, after = f'version = "{version}"', f'version = "{newer}"'
+          manifest.write_text(text.replace(before, after, 1))
+          packages = lock.read_text()
+          for name in ("linkx", "uulan-ui"):
+              key = f'name = "{name}"\n'
+              if packages.count(key + before) != 1:
+                  raise SystemExit(f"Unexpected lockfile entry: {name}")
+              packages = packages.replace(key + before, key + after)
+          lock.write_text(packages)
+          PY
+              fi
+              cargo build --locked --release -p linkx --target-dir "$RUNNER_TEMP/build"
+              mkdir -p target/release
+              cp "$RUNNER_TEMP/build/release/linkx" target/release/
+              python3 tools/check-identity.py --mac-binary target/release/linkx
+            )
+          done
+          if cmp -s "$RUNNER_TEMP/current/target/release/linkx" "$RUNNER_TEMP/next/target/release/linkx"; then
+            echo 'Expected two different executables' >&2
+            exit 1
+          fi
+
+      - name: Test disposable signing, packaging and upgrade identity
+        shell: bash
+        run: bash .github/scripts/signing-probe.sh
