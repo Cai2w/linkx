@@ -27,6 +27,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+trap 'echo "Signing check failed at line $LINENO" >&2' ERR
 
 # Use the same certificate profile for both versions; generate all material here.
 pw=$("$ssl" rand -hex 32)
@@ -48,11 +49,32 @@ security create-keychain -p "$kp" "$kc"
 security list-keychains -d user -s "$kc" "${original[@]}"
 security set-keychain-settings -lut 1800 "$kc"
 security unlock-keychain -p "$kp" "$kc"
-security import "$scratch/probe.p12" -k "$kc" -P "$pw" -T /usr/bin/codesign
+# Validate the encrypted archive using its producer. Some macOS importers
+# reject PBES2 / SHA-256 PKCS#12 archives even with the correct password.
+rm "$scratch/key.pem"
+p12=(pkcs12 -in "$scratch/probe.p12" -passin stdin)
+"$ssl" "${p12[@]}" -noout <<< "$pw"
+"$ssl" "${p12[@]}" -nokeys <<< "$pw" |
+  "$ssl" x509 -outform der -out "$scratch/import.der"
+cmp "$scratch/cert.der" "$scratch/import.der"
+"$ssl" "${p12[@]}" -nocerts -noenc <<< "$pw" |
+  "$ssl" rsa -traditional -out "$scratch/key.pem"
+security import "$scratch/import.der" -k "$kc" -t cert
+security import "$scratch/key.pem" -k "$kc" -t priv -f openssl -T /usr/bin/codesign
+echo 'PASS PKCS12 integrity and certificate round-trip'
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kp" "$kc" >/dev/null
 unset pw kp
 rm -f "$scratch/probe.p12" "$scratch/key.pem"
 security find-identity -p codesigning "$kc" | grep -F "$identity" >/dev/null
+if [[ ${1:-} == --preflight ]]; then
+  echo 'int main(void) { return 0; }' | xcrun clang -x c - -o "$scratch/sample"
+  codesign --force --sign "$identity" --timestamp=none "$scratch/sample"
+  codesign --verify --strict "$scratch/sample"
+  codesign -d --extract-certificates "$scratch/leaf" "$scratch/sample"
+  cmp "$scratch/cert.der" "$scratch/leaf0"
+  echo 'PASS disposable codesign preflight'
+  exit 0
+fi
 echo "Disposable certificate SHA256 $(shasum -a 256 "$scratch/cert.der" | cut -d' ' -f1)"
 
 # Compare the same designated requirement strings as the install hooks, without running them.

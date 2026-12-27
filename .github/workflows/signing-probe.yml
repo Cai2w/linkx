@@ -31,6 +31,10 @@ jobs:
           rustc -vV
           "$(brew --prefix openssl@3)/bin/openssl" version
 
+      - name: Preflight signing on a small binary before compiling LinkX
+        shell: bash
+        run: bash .github/scripts/signing-probe.sh --preflight
+
       - name: Build current and next patch versions in disposable trees
         shell: bash
         run: |
