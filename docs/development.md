@@ -56,6 +56,17 @@ cargo build --locked --release -p linkx
 .\tools\package-windows.ps1
 ```
 
+## 自动构建与测试
+
+[Desktop CI](https://github.com/Cai2w/linkx/actions/workflows/desktop.yml) 在推送到 `main` 或向 `main` 提交拉取请求时运行，也可以在 Actions 页面选择 **Run workflow** 手动运行。Windows x64 和 macOS arm64 独立执行产品身份检查、Release 编译与工作区测试。
+
+```sh
+cargo build --locked --release -p linkx
+cargo test --locked --workspace --release --no-fail-fast
+```
+
+每个平台通过后，在该次运行的 **Artifacts** 中保留 7 天的测试产物。解压下载包后查看 `COMMIT` 和 `SHA256SUMS`，分别确认源码提交及文件摘要。Windows 提供 `linkx.exe`，macOS 用 `linkx.tar.gz` 保留可执行权限。工作流只读源码，不生成安装包、不进行发布签名、不创建标签或 Release，应用更新器不会分发这些产物。
+
 ## 检查
 
 在仓库根目录用 Python 3 检查产品身份、安装目标及资源。下一行命令仅执行更新模块的单元测试，使用模拟发布信息。

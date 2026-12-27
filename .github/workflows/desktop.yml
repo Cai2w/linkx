@@ -1,0 +1,127 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  desktop:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: xcode-27
+            host: aarch64-apple-darwin
+            python: python3
+          - platform: windows-x64
+            runner: windows-2025
+            host: x86_64-pc-windows-msvc
+            python: python
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode and check Metal
+        if: runner.os == 'macOS'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+          xcrun -f metal
+
+      - name: Locate Windows SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $rc = Get-ChildItem "$sdk\10.*\x64\rc.exe" -File |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName 'fxc.exe') } |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (!$rc) { throw 'Windows SDK with rc.exe and fxc.exe required' }
+          "RC=$($rc.FullName)" >> $env:GITHUB_ENV
+          $rc.DirectoryName >> $env:GITHUB_PATH
+
+      - name: Set up Rust and WebAssembly
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustc -vV
+          rustc -vV | grep -F 'host: ${{ matrix.host }}'
+
+      - name: Check LinkX source identity
+        run: ${{ matrix.python }} tools/check-identity.py
+
+      - name: Build desktop client
+        run: cargo build --locked --release -p linkx
+
+      - name: Test workspace
+        run: cargo test --locked --workspace --release --no-fail-fast
+
+      - name: Verify macOS binary and preserve executable mode
+        if: runner.os == 'macOS'
+        run: |
+          test "$(lipo -archs target/release/linkx)" = arm64
+          ${{ matrix.python }} tools/check-identity.py --mac-binary target/release/linkx
+          mkdir ci-out
+          tar -czf ci-out/linkx.tar.gz -C target/release linkx
+          (cd ci-out && shasum -a 256 linkx.tar.gz > SHA256SUMS)
+
+      - name: Verify Windows binary and product metadata
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/linkx.exe
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'linkx' | Select-Object -ExpandProperty version
+          if ($exe.VersionInfo.ProductName -ne 'LinkX' -or $exe.VersionInfo.ProductVersion -ne $version) {
+            throw 'LinkX executable version resource mismatch'
+          }
+          $stream = [IO.BinaryReader]::new($exe.OpenRead())
+          try {
+            $stream.BaseStream.Position = 0x3c
+            $stream.BaseStream.Position = $stream.ReadUInt32()
+            if ($stream.ReadUInt32() -ne 0x4550 -or $stream.ReadUInt16() -ne 0x8664) {
+              throw 'Expected an x64 PE binary'
+            }
+          } finally { $stream.Dispose() }
+          New-Item -ItemType Directory ci-out
+          Copy-Item $exe.FullName ci-out
+          "$((Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  linkx.exe" > ci-out/SHA256SUMS
+
+      - name: Include license and source revision
+        run: |
+          cp LICENSE NOTICE.md ci-out/
+          echo "$GITHUB_SHA" > ci-out/COMMIT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linkx-${{ matrix.platform }}-${{ github.sha }}
+          path: ci-out/
+          if-no-files-found: error
+          retention-days: 7
