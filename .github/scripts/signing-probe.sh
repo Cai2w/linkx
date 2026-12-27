@@ -70,7 +70,7 @@ if [[ ${1:-} == --preflight ]]; then
   echo 'int main(void) { return 0; }' | xcrun clang -x c - -o "$scratch/sample"
   codesign --force --sign "$identity" --timestamp=none "$scratch/sample"
   codesign --verify --strict "$scratch/sample"
-  codesign -d --extract-certificates "$scratch/leaf" "$scratch/sample"
+  codesign -d --extract-certificates="$scratch/leaf" "$scratch/sample"
   cmp "$scratch/cert.der" "$scratch/leaf0"
   echo 'PASS disposable codesign preflight'
   exit 0
@@ -102,7 +102,7 @@ for variant in current next; do
   test "$(lipo -archs "$app/Contents/MacOS/LinkX")" = arm64
   cmp dist/LinkX.app/Contents/MacOS/LinkX "$app/Contents/MacOS/LinkX"
   codesign --verify --strict --verbose=2 "$app"
-  codesign -d --extract-certificates "$scratch/$variant-leaf" "$app"
+  codesign -d --extract-certificates="$scratch/$variant-leaf" "$app"
   cmp "$scratch/cert.der" "$scratch/${variant}-leaf0"
   dr=$(requirement "$app")
   test -n "$dr"
